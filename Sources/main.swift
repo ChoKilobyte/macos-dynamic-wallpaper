@@ -1,6 +1,12 @@
 import Foundation
 import AppKit
 
+extension NSScreen {
+    var displayID: CGDirectDisplayID? {
+        return deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+    }
+}
+
 class WallpaperManager {
     static let shared = WallpaperManager()
 
@@ -9,6 +15,7 @@ class WallpaperManager {
     private let darkWallpaperKey = "DarkModeWallpaper"
     private let lightDisplayOptionKey = "LightModeDisplayOption"
     private let darkDisplayOptionKey = "DarkModeDisplayOption"
+    private let lastFilenameIndexKey = "LastFilenameIndex"
 
     private let defaults = UserDefaults.standard
 
@@ -35,7 +42,7 @@ class WallpaperManager {
         }
 
         var fillsScreen: Bool {
-            return self == .fill || self == .tile
+            return self == .fill
         }
     }
 
@@ -76,24 +83,180 @@ class WallpaperManager {
     }
 
     private func setWallpaper(url: URL, displayOption: DisplayOption) {
-        do {
-            let workspace = NSWorkspace.shared
+        // Tile mode requires special handling via AppleScript
+        if displayOption == .tile {
+            setWallpaperWithTiling(url: url)
+            return
+        }
 
-            // Get all screens
-            for screen in NSScreen.screens {
-                var options: [NSWorkspace.DesktopImageOptionKey: Any] = [
-                    .imageScaling: displayOption.nsImageScaling.rawValue
-                ]
+        // Use NSWorkspace API for other modes
+        let workspace = NSWorkspace.shared
 
-                if displayOption.fillsScreen {
-                    options[.allowClipping] = true
-                }
+        // Get all screens
+        for screen in NSScreen.screens {
+            var options: [NSWorkspace.DesktopImageOptionKey: Any] = [
+                .imageScaling: displayOption.nsImageScaling.rawValue
+            ]
 
+            if displayOption.fillsScreen {
+                options[.allowClipping] = true
+            }
+
+            do {
                 try workspace.setDesktopImageURL(url, for: screen, options: options)
                 print("Wallpaper set for screen: \(screen.localizedName) with option: \(displayOption.rawValue)")
+            } catch {
+                print("Failed to set wallpaper for screen \(screen.localizedName): \(error.localizedDescription)")
+            }
+        }
+
+        // NSWorkspace can miss external displays/spaces on some macOS setups.
+        // System Events' "every desktop" applies the picture across all
+        // currently known desktops, including desktops on external displays.
+        setWallpaperForAllDesktopsWithAppleScript(url: url)
+    }
+
+    private func setWallpaperForAllDesktopsWithAppleScript(url: URL) {
+        let escapedPath = url.path.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+
+        let script = """
+        tell application "System Events"
+            set picture of every desktop to "\(escapedPath)"
+        end tell
+        """
+
+        var error: NSDictionary?
+        if let appleScript = NSAppleScript(source: script) {
+            appleScript.executeAndReturnError(&error)
+        }
+
+        if let error = error {
+            print("Failed to set wallpaper for all desktops via AppleScript: \(error)")
+        } else {
+            print("Wallpaper set for every desktop via AppleScript")
+        }
+    }
+
+    private func setWallpaperWithTiling(url: URL) {
+        // Create a tiled version of the image for each screen
+        guard let sourceImage = NSImage(contentsOf: url) else {
+            print("Failed to load source image for tiling")
+            return
+        }
+
+        // Alternate between two filenames to force macOS to reload
+        let lastIndex = defaults.integer(forKey: lastFilenameIndexKey)
+        let currentIndex = (lastIndex == 1) ? 2 : 1
+        defaults.set(currentIndex, forKey: lastFilenameIndexKey)
+
+        for screen in NSScreen.screens {
+            guard let tiledImage = createTiledImage(sourceImage, screenSize: screen.frame.size) else {
+                print("Failed to create tiled image for screen: \(screen.localizedName)")
+                continue
+            }
+
+            // Save tiled image to temporary file with alternating name
+            let tempDir = NSTemporaryDirectory()
+            let displayID = screen.displayID ?? 0
+            let baseName = "Dynamic Wallpaper \(currentIndex)"
+            let filename = displayID == 0 ? "\(baseName).png" : "\(baseName) - Display \(displayID).png"
+            let tempPath = (tempDir as NSString).appendingPathComponent(filename)
+            let tempURL = URL(fileURLWithPath: tempPath)
+
+            guard savePNGImage(tiledImage, to: tempURL) else {
+                print("Failed to save tiled image")
+                continue
+            }
+
+            // Set the tiled image as wallpaper using fill mode
+            do {
+                let options: [NSWorkspace.DesktopImageOptionKey: Any] = [
+                    .imageScaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue,
+                    .allowClipping: false
+                ]
+                try NSWorkspace.shared.setDesktopImageURL(tempURL, for: screen, options: options)
+                print("Tiled wallpaper set for screen: \(screen.localizedName)")
+            } catch {
+                print("Failed to set tiled wallpaper: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func createTiledImage(_ sourceImage: NSImage, screenSize: CGSize) -> NSImage? {
+        let sourceSize = sourceImage.size
+
+        // Calculate how many tiles we need
+        let tilesX = Int(ceil(screenSize.width / sourceSize.width))
+        let tilesY = Int(ceil(screenSize.height / sourceSize.height))
+
+        let tiledImage = NSImage(size: screenSize)
+        tiledImage.lockFocus()
+
+        // Disable antialiasing for sharp tiles
+        guard let context = NSGraphicsContext.current?.cgContext else {
+            tiledImage.unlockFocus()
+            return nil
+        }
+
+        context.interpolationQuality = .none
+        context.setShouldAntialias(false)
+
+        // Draw tiles
+        for y in 0..<tilesY {
+            for x in 0..<tilesX {
+                let destRect = NSRect(
+                    x: CGFloat(x) * sourceSize.width,
+                    y: CGFloat(y) * sourceSize.height,
+                    width: sourceSize.width,
+                    height: sourceSize.height
+                )
+                sourceImage.draw(in: destRect)
+            }
+        }
+
+        tiledImage.unlockFocus()
+        return tiledImage
+    }
+
+    private func savePNGImage(_ image: NSImage, to url: URL) -> Bool {
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return false
+        }
+
+        let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
+        guard let pngData = bitmapRep.representation(using: .png, properties: [:]) else {
+            return false
+        }
+
+        do {
+            try pngData.write(to: url)
+            return true
+        } catch {
+            print("Failed to write PNG: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    func cleanupOldTiledWallpapers() {
+        let tempDir = NSTemporaryDirectory()
+        let fileManager = FileManager.default
+
+        do {
+            let tempContents = try fileManager.contentsOfDirectory(atPath: tempDir)
+            // Clean up old UUID-based filenames and old non-numbered "Dynamic Wallpaper" files
+            let oldFiles = tempContents.filter {
+                ($0.hasPrefix("tiled_wallpaper_") && $0.hasSuffix(".png")) ||
+                ($0 == "Dynamic Wallpaper.png") ||
+                ($0.hasPrefix("Dynamic Wallpaper - Display") && !$0.contains("Dynamic Wallpaper 1") && !$0.contains("Dynamic Wallpaper 2"))
+            }
+
+            for filename in oldFiles {
+                let filePath = (tempDir as NSString).appendingPathComponent(filename)
+                try? fileManager.removeItem(atPath: filePath)
             }
         } catch {
-            print("Failed to set wallpaper: \(error.localizedDescription)")
+            // Silently fail if cleanup doesn't work
         }
     }
 
@@ -229,6 +392,10 @@ if args.count > 1 {
 
 // Default: start listening
 print("Dynamic Wallpaper Listener Started")
+
+// Clean up old UUID-based wallpaper files from previous versions
+WallpaperManager.shared.cleanupOldTiledWallpapers()
+
 let listener = ThemeChangeListener()
 listener.startListening()
 

@@ -12,6 +12,12 @@ swift build -c release
 echo "Installing executable to /usr/local/bin..."
 sudo cp .build/release/dynamic-wallpaper /usr/local/bin/
 
+# Re-sign after copying. Some macOS versions reject SwiftPM's linker-signed
+# executable from /usr/local/bin with "Taskgated Invalid Signature" unless
+# it is signed in its final location.
+echo "Signing installed executable..."
+sudo codesign --force --sign - /usr/local/bin/dynamic-wallpaper
+
 # Copy LaunchAgent plist
 PLIST_PATH="$HOME/Library/LaunchAgents/com.dynamic-wallpaper.plist"
 echo "Installing LaunchAgent..."

@@ -7,15 +7,29 @@ let package = Package(
         .macOS(.v11)
     ],
     products: [
+        .library(
+            name: "DynamicWallpaper",
+            targets: ["DynamicWallpaper"]
+        ),
         .executable(
             name: "dynamic-wallpaper",
-            targets: ["DynamicWallpaper"]
+            targets: ["DynamicWallpaperCLI"]
         )
     ],
     targets: [
-        .executableTarget(
+        .target(
             name: "DynamicWallpaper",
-            path: "Sources"
+            path: "Sources/DynamicWallpaper"
+        ),
+        .executableTarget(
+            name: "DynamicWallpaperCLI",
+            dependencies: ["DynamicWallpaper"],
+            path: "Sources/DynamicWallpaperCLI"
+        ),
+        .testTarget(
+            name: "DynamicWallpaperTests",
+            dependencies: ["DynamicWallpaper"],
+            path: "Tests/DynamicWallpaperTests"
         )
     ]
 )

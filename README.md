@@ -1,15 +1,16 @@
 # macOS Dynamic Wallpaper
 
-A macOS LaunchAgent that automatically switches your desktop wallpaper when you toggle between light and dark mode.
+A small macOS LaunchAgent that switches your desktop wallpaper when you toggle between light and dark mode.
 
 ## Features
 
-- Automatically listens for `AppleInterfaceThemeChangedNotification`
-- Sets different wallpapers for light and dark modes
-- Supports multiple display options: tile, stretch, fit, fill, center
-- Configurable via command line using UserDefaults
-- Works across multiple monitors
-- Runs as a background LaunchAgent
+- Listens for `AppleInterfaceThemeChangedNotification`
+- Stores separate light and dark mode wallpapers
+- Supports `tile`, `stretch`, `fit`, `fill`, and `center` display options
+- Uses an explicit UserDefaults domain: `com.jasonwoodland.dynamic-wallpaper`
+- Validates CLI input before saving configuration
+- Runs as a per-user LaunchAgent
+- Avoids AppleScript/System Events unless you explicitly enable the fallback
 
 ## Requirements
 
@@ -19,50 +20,32 @@ A macOS LaunchAgent that automatically switches your desktop wallpaper when you 
 
 ## Installation
 
-1. Clone this repository:
 ```bash
 git clone https://github.com/jasonwoodland/macos-dynamic-wallpaper.git
 cd macos-dynamic-wallpaper
+make install
 ```
 
-2. Run the installation script:
+The installer:
+
+- Builds the Swift executable
+- Installs it to `$HOME/.local/bin/dynamic-wallpaper` by default
+- Ad-hoc signs the executable in its final location
+- Generates and lints a LaunchAgent plist for your actual install path
+- Loads the LaunchAgent for your user session
+- Writes logs to `~/Library/Logs/dynamic-wallpaper/`
+
+If `$HOME/.local/bin` is not on your `PATH`, add it or run the executable by full path. To choose another install directory:
+
 ```bash
-./install.sh
+DYNAMIC_WALLPAPER_BIN_DIR="$HOME/bin" make install
 ```
-
-This will:
-- Build the Swift executable
-- Install it to `/usr/local/bin/dynamic-wallpaper`
-- Install and load the LaunchAgent
 
 ## Configuration
 
-Configure your wallpapers using the command line:
+Configure wallpapers with `--configure`. Paths must already exist, display options must be valid, and unknown flags fail with a nonzero exit.
 
 ```bash
-# Set light mode wallpaper
-dynamic-wallpaper --configure --light-wallpaper ~/Pictures/light.jpg --light-option fill
-
-# Set dark mode wallpaper
-dynamic-wallpaper --configure --dark-wallpaper ~/Pictures/dark.jpg --dark-option fill
-```
-
-### Display Options
-
-Available display options for `--light-option` and `--dark-option`:
-
-- `tile` - Tiles the image across the screen
-- `stretch` - Stretches the image to fill the screen (may distort)
-- `fit` - Fits the entire image on screen (may show borders)
-- `fill` - Fills the screen while maintaining aspect ratio (recommended)
-- `center` - Centers the image at its native size
-
-## Usage
-
-### Configure Wallpapers
-
-```bash
-# Configure both light and dark wallpapers at once
 dynamic-wallpaper --configure \
   --light-wallpaper ~/Pictures/light.jpg \
   --dark-wallpaper ~/Pictures/dark.jpg \
@@ -70,112 +53,143 @@ dynamic-wallpaper --configure \
   --dark-option fill
 ```
 
-### Check Current Configuration
+### Display Options
+
+Available options for `--light-option` and `--dark-option`:
+
+- `tile` - Tiles the image across the screen
+- `stretch` - Stretches the image to fill the screen, which may distort it
+- `fit` - Fits the whole image on screen, which may show borders
+- `fill` - Fills the screen while maintaining aspect ratio
+- `center` - Centers the image at native size
+
+### All-desktops fallback
+
+By default, the app uses `NSWorkspace` only. Older versions also invoked System Events AppleScript for every non-tile wallpaper change, which can trigger Automation permission prompts.
+
+If you need the broader System Events behavior for external displays/spaces, opt in:
+
+```bash
+dynamic-wallpaper --configure --all-desktops-fallback enabled
+```
+
+Disable it again with:
+
+```bash
+dynamic-wallpaper --configure --all-desktops-fallback disabled
+```
+
+## Usage
+
+Show current configuration:
 
 ```bash
 dynamic-wallpaper --status
 ```
 
-### Manually Apply Wallpaper
+Apply the wallpaper for the current appearance immediately:
 
 ```bash
 dynamic-wallpaper --apply
 ```
 
-This applies the appropriate wallpaper based on your current system appearance.
-
-### View Logs
+Show help:
 
 ```bash
-# Standard output
-tail -f /tmp/dynamic-wallpaper.log
+dynamic-wallpaper --help
+```
 
-# Error output
-tail -f /tmp/dynamic-wallpaper.err
+View logs:
+
+```bash
+tail -f ~/Library/Logs/dynamic-wallpaper/stdout.log
+tail -f ~/Library/Logs/dynamic-wallpaper/stderr.log
 ```
 
 ## How It Works
 
-1. The LaunchAgent runs the `dynamic-wallpaper` executable at login and keeps it running
-2. The program listens for `AppleInterfaceThemeChangedNotification` from macOS
-3. When the notification is received (when you toggle dark/light mode), it:
-   - Checks the current system appearance
-   - Retrieves the appropriate wallpaper path and display option from UserDefaults
-   - Applies the wallpaper to all connected displays
+1. The LaunchAgent runs `dynamic-wallpaper` at login and keeps it running.
+2. The process listens for `AppleInterfaceThemeChangedNotification`.
+3. On startup or notification, it reads the current appearance and configured wallpaper from `com.jasonwoodland.dynamic-wallpaper`.
+4. It applies the selected wallpaper to connected screens.
+5. If `--all-desktops-fallback enabled` is configured, it also asks System Events to set every desktop picture.
+
+Existing preferences available through the old standard defaults domain or the previously documented `com.apple.dt.Xcode` domain are migrated into the explicit defaults domain when read.
 
 ## Uninstallation
 
 ```bash
-./uninstall.sh
+make uninstall
 ```
 
-This will:
-- Unload and remove the LaunchAgent
-- Remove the executable from `/usr/local/bin`
-- Clean up log files
+This unloads the LaunchAgent, removes the user-local executable, removes a legacy `/usr/local/bin/dynamic-wallpaper` executable if present, and cleans logs/temp tiled wallpapers. The underlying `install.sh` and `uninstall.sh` scripts are still available for direct use if you prefer.
 
-Note: Your wallpaper preferences in UserDefaults will be preserved. To remove them, follow the instructions shown after uninstallation.
+Preferences are preserved. To remove them:
+
+```bash
+defaults delete com.jasonwoodland.dynamic-wallpaper
+```
 
 ## Troubleshooting
 
 ### LaunchAgent not starting
 
-Check if it's loaded:
+Check the service:
+
 ```bash
-launchctl list | grep dynamic-wallpaper
+launchctl print gui/$(id -u)/com.dynamic-wallpaper
 ```
 
-Manually load it:
+Reload it:
+
 ```bash
-launchctl load ~/Library/LaunchAgents/com.dynamic-wallpaper.plist
+launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.dynamic-wallpaper.plist 2>/dev/null || true
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.dynamic-wallpaper.plist
 ```
 
 ### Wallpaper not changing
 
-1. Check the logs:
-```bash
-cat /tmp/dynamic-wallpaper.log
-cat /tmp/dynamic-wallpaper.err
-```
+1. Check logs in `~/Library/Logs/dynamic-wallpaper/`.
+2. Verify configuration with `dynamic-wallpaper --status`.
+3. Run `dynamic-wallpaper --apply`.
+4. Confirm configured files exist and are readable.
+5. Enable `--all-desktops-fallback enabled` only if you need System Events behavior across spaces/displays.
 
-2. Verify your configuration:
-```bash
-dynamic-wallpaper --status
-```
+### Permissions prompts
 
-3. Test manually:
-```bash
-dynamic-wallpaper --apply
-```
-
-4. Make sure your wallpaper files exist and paths are correct
-
-### Permissions issues
-
-The app needs permission to set wallpapers. If prompted, allow access in System Preferences > Security & Privacy.
+`NSWorkspace` wallpaper changes normally do not need Automation access. The optional all-desktops fallback uses System Events and may prompt for Automation permission in System Settings > Privacy & Security.
 
 ## Development
 
-### Building
+The Makefile is the primary development interface:
 
 ```bash
-swift build -c release
+make build      # swift build -c release
+make test       # swift test
+make lint       # scripts and plist checks
+make ci         # build + test + lint
 ```
 
-### Running manually
+Run without installing:
 
 ```bash
-swift run
+swift run dynamic-wallpaper --status
 ```
 
-### Testing
+Generate and lint a LaunchAgent plist:
 
-Toggle between light and dark mode in System Preferences > General > Appearance to test the automatic switching.
+```bash
+make plist
+# or choose the output path:
+PLIST=/tmp/com.dynamic-wallpaper.plist make plist
+```
+
+Manual behavior testing still requires toggling macOS light/dark appearance or running `dynamic-wallpaper --apply`, which changes your desktop wallpaper.
 
 ## License
 
-MIT
+MIT. See [LICENSE](LICENSE).
 
 ## Contributing
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+Contributions are welcome. Please keep changes small, tested, and boring.

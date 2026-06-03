@@ -6,15 +6,15 @@
     <string>com.dynamic-wallpaper</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/usr/local/bin/dynamic-wallpaper</string>
+        <string>__DYNAMIC_WALLPAPER_BINARY__</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
     <true/>
     <key>StandardOutPath</key>
-    <string>/tmp/dynamic-wallpaper.log</string>
+    <string>__DYNAMIC_WALLPAPER_LOG_DIR__/stdout.log</string>
     <key>StandardErrorPath</key>
-    <string>/tmp/dynamic-wallpaper.err</string>
+    <string>__DYNAMIC_WALLPAPER_LOG_DIR__/stderr.log</string>
 </dict>
 </plist>

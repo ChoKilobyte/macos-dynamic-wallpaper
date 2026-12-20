@@ -14,6 +14,7 @@ func exitWithError(_ error: CustomStringConvertible) -> Never {
 }
 
 let parser = CLIParser()
+setvbuf(stdout, nil, _IONBF, 0)
 
 do {
     let command = try parser.parse(CommandLine.arguments)

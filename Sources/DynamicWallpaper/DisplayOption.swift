@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-public enum DisplayOption: String, CaseIterable, Equatable {
+public enum DisplayOption: String, CaseIterable, Equatable, Codable {
     case tile
     case stretch
     case fit

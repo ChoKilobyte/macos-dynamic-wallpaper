@@ -5,7 +5,9 @@ A small macOS LaunchAgent that switches your desktop wallpaper when you toggle b
 ## Features
 
 - Listens for `AppleInterfaceThemeChangedNotification`
-- Stores separate light and dark mode wallpapers
+- Stores separate light and dark mode wallpapers for the default configuration and for individual Focus modes
+- Falls back to the default light/dark configuration when no Focus is active, a Focus has no override, or Focus status is unavailable
+- Polls every 20 seconds so scheduled appearance changes and Focus changes are applied without a notification
 - Supports `tile`, `stretch`, `fit`, `fill`, and `center` display options
 - Uses an explicit UserDefaults domain: `com.jasonwoodland.dynamic-wallpaper`
 - Validates CLI input before saving configuration
@@ -52,6 +54,26 @@ dynamic-wallpaper --configure \
   --light-option fill \
   --dark-option fill
 ```
+
+### Focus-mode wallpapers
+
+Requires macOS 12 or later. Add `--focus <mode name>` to a `--configure` command to save overrides for a Focus mode:
+
+```bash
+dynamic-wallpaper --configure --focus "工作" \
+  --light-wallpaper ~/Pictures/work-light.jpg \
+  --dark-wallpaper ~/Pictures/work-dark.jpg
+
+dynamic-wallpaper --configure --focus "工作" \
+  --light-option fit \
+  --dark-option fill
+```
+
+The Focus name must match the name shown in System Settings > Focus. Each setting is optional and only overrides the corresponding default; anything not set for that Focus inherits the default configuration. Both manually enabled Focus modes and enabled schedule triggers are detected. When Focus is off, the active Focus has no saved override, or the system database cannot be read, the default configuration is used.
+
+macOS protects `~/Library/DoNotDisturb/DB/` with Full Disk Access. Grant it to the installed `~/.local/bin/dynamic-wallpaper` executable in System Settings > Privacy & Security > Full Disk Access, then reload the LaunchAgent. If the executable is rebuilt and re-signed with a different ad-hoc signature, macOS may require granting access again. Until access is granted, the listener keeps working with the default wallpapers and reports `Current focus: unavailable (...)` in `--status` and the log.
+
+Focus changes are detected by the 20-second poll in the listener; run `dynamic-wallpaper --apply` to switch immediately.
 
 ### Display Options
 
@@ -110,9 +132,10 @@ tail -f ~/Library/Logs/dynamic-wallpaper/stderr.log
 
 1. The LaunchAgent runs `dynamic-wallpaper` at login and keeps it running.
 2. The process listens for `AppleInterfaceThemeChangedNotification`.
-3. On startup or notification, it reads the current appearance and configured wallpaper from `com.jasonwoodland.dynamic-wallpaper`.
-4. It applies the selected wallpaper to connected screens.
-5. If `--all-desktops-fallback enabled` is configured, it also asks System Events to set every desktop picture.
+3. On startup, appearance notifications, or each 20-second poll, it reads the current appearance, active Focus mode, and resolved configuration from `com.jasonwoodland.dynamic-wallpaper`.
+4. Focus-specific values override default values; missing or unconfigured Focus settings fall back to the default light/dark configuration.
+5. It applies the selected wallpaper to connected screens.
+6. If `--all-desktops-fallback enabled` is configured, it also asks System Events to set every desktop picture.
 
 Existing preferences available through the old standard defaults domain or the previously documented `com.apple.dt.Xcode` domain are migrated into the explicit defaults domain when read.
 

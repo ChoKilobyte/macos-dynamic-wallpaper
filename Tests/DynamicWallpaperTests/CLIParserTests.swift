@@ -58,6 +58,41 @@ final class CLIParserTests: XCTestCase {
         }
     }
 
+    func testConfigureParsesFocusScopedWallpaper() throws {
+        let command = try parser.parse([
+            "dynamic-wallpaper",
+            "--configure",
+            "--focus", "Work",
+            "--light-wallpaper", "/tmp/work-light.jpg"
+        ])
+
+        XCTAssertEqual(command, .configure(ConfigurationUpdate(
+            lightWallpaper: "/tmp/work-light.jpg",
+            focusMode: "Work"
+        )))
+    }
+
+    func testRejectsEmptyFocusMode() {
+        XCTAssertThrowsError(try parser.parse([
+            "dynamic-wallpaper",
+            "--configure",
+            "--focus", "  ",
+            "--light-wallpaper", "/tmp/light.jpg"
+        ])) { error in
+            XCTAssertEqual(error as? CLIError, .invalidFocusMode)
+        }
+    }
+
+    func testFocusOptionRequiresConfigure() {
+        XCTAssertThrowsError(try parser.parse([
+            "dynamic-wallpaper",
+            "--status",
+            "--focus", "Work"
+        ])) { error in
+            XCTAssertEqual(error as? CLIError, .optionsRequireConfigure)
+        }
+    }
+
     func testRejectsMultipleCommands() {
         XCTAssertThrowsError(try parser.parse(["dynamic-wallpaper", "--status", "--apply"])) { error in
             XCTAssertEqual(error as? CLIError, .multipleCommands)

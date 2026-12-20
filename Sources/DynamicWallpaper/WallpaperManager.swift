@@ -7,19 +7,57 @@ extension NSScreen {
     }
 }
 
+public struct WallpaperContext: Equatable {
+    public let isDark: Bool
+    public let focusStatus: FocusModeStatus
+
+    public init(isDark: Bool, focusStatus: FocusModeStatus) {
+        self.isDark = isDark
+        self.focusStatus = focusStatus
+    }
+}
+
 public final class WallpaperManager {
     public static let shared = WallpaperManager()
 
     private let preferences: WallpaperPreferences
+    private let focusProvider: FocusModeProviding
 
-    public init(preferences: WallpaperPreferences = WallpaperPreferences()) {
+    public init(
+        preferences: WallpaperPreferences = WallpaperPreferences(),
+        focusProvider: FocusModeProviding = FocusModeProvider()
+    ) {
         self.preferences = preferences
+        self.focusProvider = focusProvider
+    }
+
+    public func currentWallpaperContext() -> WallpaperContext {
+        WallpaperContext(
+            isDark: currentAppearanceIsDark(),
+            focusStatus: focusProvider.currentFocusMode()
+        )
+    }
+
+    public func currentFocusModeStatus() -> FocusModeStatus {
+        focusProvider.currentFocusMode()
     }
 
     public func setWallpaperForCurrentAppearance() {
-        let configuration = preferences.configuration()
-        let isDarkMode = isDarkModeEnabled()
+        setWallpaper(for: currentWallpaperContext())
+    }
+
+    public func setWallpaper(for context: WallpaperContext) {
+        let configuration = preferences.configuration(for: context.focusStatus.focusMode)
+        let isDarkMode = context.isDark
         print("Current appearance: \(isDarkMode ? "Dark" : "Light")")
+        print("Current focus: \(context.focusStatus.description)")
+
+        switch context.focusStatus {
+        case .active(let mode):
+            print("Resolved wallpaper configuration: \(focusScopeDescription(for: mode))")
+        case .inactive, .unavailable:
+            print("Resolved wallpaper configuration: default (no focus override)")
+        }
 
         let wallpaperPath = isDarkMode ? configuration.darkWallpaper : configuration.lightWallpaper
         let displayOption = isDarkMode ? configuration.darkOption : configuration.lightOption
@@ -41,20 +79,32 @@ public final class WallpaperManager {
         )
     }
 
+    private func focusScopeDescription(for mode: FocusMode) -> String {
+        let configurations = preferences.focusConfigurations()
+        if configurations[mode.identifier] != nil {
+            return "focus-specific (\(mode.identifier))"
+        }
+        if let name = mode.name, configurations[name] != nil {
+            return "focus-specific (\(name))"
+        }
+        return "default (no configuration for \(mode.name ?? mode.identifier), using fallback)"
+    }
+
     public func configure(_ update: ConfigurationUpdate) {
         preferences.apply(update)
+        let scope = update.focusMode.map { "focus mode '\($0)'" } ?? "default"
 
         if let lightWallpaper = update.lightWallpaper {
-            print("Light wallpaper set to: \(lightWallpaper)")
+            print("Light wallpaper set to: \(lightWallpaper) [\(scope)]")
         }
         if let darkWallpaper = update.darkWallpaper {
-            print("Dark wallpaper set to: \(darkWallpaper)")
+            print("Dark wallpaper set to: \(darkWallpaper) [\(scope)]")
         }
         if let lightOption = update.lightOption {
-            print("Light display option set to: \(lightOption.rawValue)")
+            print("Light display option set to: \(lightOption.rawValue) [\(scope)]")
         }
         if let darkOption = update.darkOption {
-            print("Dark display option set to: \(darkOption.rawValue)")
+            print("Dark display option set to: \(darkOption.rawValue) [\(scope)]")
         }
         if let allDesktopsFallback = update.allDesktopsFallback {
             print("All-desktops AppleScript fallback: \(allDesktopsFallback ? "enabled" : "disabled")")
@@ -62,14 +112,37 @@ public final class WallpaperManager {
     }
 
     public func printCurrentConfiguration() {
-        let configuration = preferences.configuration()
+        let focusStatus = currentFocusModeStatus()
+        let configuration = preferences.configuration(for: focusStatus.focusMode)
+        let defaultConfiguration = preferences.configuration()
+        let focusConfigurations = preferences.focusConfigurations()
+
         print("Current Configuration:")
         print("  Defaults domain: \(WallpaperDefaults.suiteName)")
-        print("  Light wallpaper: \(configuration.lightWallpaper ?? "not set")")
-        print("  Dark wallpaper: \(configuration.darkWallpaper ?? "not set")")
-        print("  Light display option: \(configuration.lightOption.rawValue)")
-        print("  Dark display option: \(configuration.darkOption.rawValue)")
+        print("  Current focus: \(focusStatus.description)")
+        print("  Effective light wallpaper: \(configuration.lightWallpaper ?? "not set")")
+        print("  Effective dark wallpaper: \(configuration.darkWallpaper ?? "not set")")
+        print("  Effective light display option: \(configuration.lightOption.rawValue)")
+        print("  Effective dark display option: \(configuration.darkOption.rawValue)")
+        print("  Default light wallpaper: \(defaultConfiguration.lightWallpaper ?? "not set")")
+        print("  Default dark wallpaper: \(defaultConfiguration.darkWallpaper ?? "not set")")
+        print("  Default light display option: \(defaultConfiguration.lightOption.rawValue)")
+        print("  Default dark display option: \(defaultConfiguration.darkOption.rawValue)")
         print("  All-desktops AppleScript fallback: \(configuration.allDesktopsFallback ? "enabled" : "disabled")")
+
+        if focusConfigurations.isEmpty {
+            print("  Focus-specific configurations: none")
+        } else {
+            print("  Focus-specific configurations:")
+            for name in focusConfigurations.keys.sorted() {
+                guard let override = focusConfigurations[name] else { continue }
+                print("    \(name):")
+                print("      Light wallpaper: \(override.lightWallpaper ?? "inherit default")")
+                print("      Dark wallpaper: \(override.darkWallpaper ?? "inherit default")")
+                print("      Light display option: \(override.lightOption?.rawValue ?? "inherit default")")
+                print("      Dark display option: \(override.darkOption?.rawValue ?? "inherit default")")
+            }
+        }
     }
 
     public func cleanupOldTiledWallpapers() {
@@ -93,8 +166,13 @@ public final class WallpaperManager {
         }
     }
 
-    private func isDarkModeEnabled() -> Bool {
-        UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
+    public func currentAppearanceIsDark() -> Bool {
+        CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
+        let style = CFPreferencesCopyAppValue(
+            "AppleInterfaceStyle" as CFString,
+            kCFPreferencesAnyApplication
+        ) as? String
+        return style == "Dark"
     }
 
     private func setWallpaper(url: URL, displayOption: DisplayOption, allDesktopsFallback: Bool) {

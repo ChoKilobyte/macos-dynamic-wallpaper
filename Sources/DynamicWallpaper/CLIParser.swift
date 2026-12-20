@@ -14,6 +14,7 @@ public enum CLIError: Error, Equatable, CustomStringConvertible {
     case missingValue(String)
     case invalidDisplayOption(String)
     case invalidFallbackValue(String)
+    case invalidFocusMode
     case emptyConfiguration
     case multipleCommands
     case optionsRequireConfigure
@@ -30,6 +31,8 @@ public enum CLIError: Error, Equatable, CustomStringConvertible {
             return "Invalid display option '\(value)'. Expected one of: \(DisplayOption.allowedValues.joined(separator: ", "))"
         case .invalidFallbackValue(let value):
             return "Invalid all-desktops fallback value '\(value)'. Expected enabled or disabled."
+        case .invalidFocusMode:
+            return "Focus mode name cannot be empty."
         case .emptyConfiguration:
             return "--configure requires at least one setting to change."
         case .multipleCommands:
@@ -91,6 +94,14 @@ public struct CLIParser {
                 let rawValue = try value(after: token, in: tokens, at: index)
                 update.allDesktopsFallback = try parseFallback(rawValue)
                 index += 2
+            case "--focus":
+                let rawValue = try value(after: token, in: tokens, at: index)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !rawValue.isEmpty else {
+                    throw CLIError.invalidFocusMode
+                }
+                update.focusMode = rawValue
+                index += 2
             default:
                 if token.hasPrefix("-") {
                     throw CLIError.unknownArgument(token)
@@ -100,7 +111,7 @@ public struct CLIParser {
         }
 
         guard let command else {
-            if update.hasChanges {
+            if update.hasOptions {
                 throw CLIError.optionsRequireConfigure
             }
             return .listen
@@ -108,13 +119,13 @@ public struct CLIParser {
 
         switch command {
         case .help:
-            guard !update.hasChanges else { throw CLIError.optionsRequireConfigure }
+            guard !update.hasOptions else { throw CLIError.optionsRequireConfigure }
             return .help
         case .status:
-            guard !update.hasChanges else { throw CLIError.optionsRequireConfigure }
+            guard !update.hasOptions else { throw CLIError.optionsRequireConfigure }
             return .status
         case .apply:
-            guard !update.hasChanges else { throw CLIError.optionsRequireConfigure }
+            guard !update.hasOptions else { throw CLIError.optionsRequireConfigure }
             return .apply
         case .configure:
             guard update.hasChanges else { throw CLIError.emptyConfiguration }
